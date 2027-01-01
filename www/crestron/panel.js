@@ -153,12 +153,13 @@
   bar.onclick = () => stopAssist();
   document.body.append(bar);
   function showBar(text) { bar.textContent = text; bar.style.display = text ? 'block' : 'none'; }
-  function stopAssist() { armedUntil = 0; pulse('Csig.Hangup'); unquiet(); showBar(''); }
+  function stopAssist() { armedUntil = 0; pulse('Csig.Hangup'); unquiet(); showBar(''); updatePlayer(); }
   function armAssist() {
     armedUntil = Date.now() + ANSWER_WINDOW;
     quiet();
     showBar('Connecting to Assist…');
-    setTimeout(() => { if (!inCall && Date.now() >= armedUntil) { unquiet(); showBar(''); } }, ANSWER_WINDOW + 100);
+    updatePlayer();
+    setTimeout(() => { if (!inCall && Date.now() >= armedUntil) { unquiet(); showBar(''); updatePlayer(); } }, ANSWER_WINDOW + 100);
   }
   function incoming(v) {
     if (!v || inCall || Date.now() > armedUntil) return;
@@ -170,6 +171,7 @@
     inCall = v;
     unquiet();
     showBar(v ? 'Assist is listening – tap here or press Microphone to stop' : '');
+    updatePlayer();
   }
 
   // ---- Brightness ----
@@ -213,7 +215,7 @@
   function checkDim() {
     if (dimmer.now === null || dimmer.light === null) return;
     const { level, dark, wait } = dimSettings();
-    if (dimmer.near || inCall) { wakeScreen(); return; }
+    if (dimmer.near || inCall || pictureOn()) { wakeScreen(); return; }
     if (dimmer.dimmed) {
       // Only return well above the threshold, so the screen does not flicker around it.
       if (dimmer.light > dark * 1.5 + 2) wakeScreen();
@@ -275,6 +277,207 @@
     el._applyTheme(mode.dark);
   }
   setInterval(checkMode, 1000);
+
+  // ---- Media player ----
+  // Home Assistant sends commands over the dashboard's connection. The sound comes from this page, so music
+  // keeps playing when the dashboard reloads. Music gets quieter during an announcement, and everything is
+  // paused during an Assist conversation.
+  const VOLUME_KEY = 'tsw-music-volume', DUCK = 0.15, ANNOUNCE_VOLUME = 50, STALL = 15, RETRIES = 5;
+  const music = document.createElement('video'), voice = new Audio(), picture = document.createElement('img');
+  music.playsInline = true;
+  // Video and images cover the dashboard; a tap closes them.
+  const screen = document.createElement('div');
+  screen.style.cssText = 'position:absolute;inset:0;z-index:8;background:#000;display:none';
+  const close = document.createElement('div');
+  close.textContent = '✕';
+  close.style.cssText = 'position:absolute;top:12px;right:12px;width:56px;height:56px;border-radius:28px;background:#0009;color:#fff;font:28px/56px system-ui,sans-serif;text-align:center';
+  [music, picture].forEach((el) => { el.style.cssText = 'position:absolute;inset:0;width:100%;height:100%;object-fit:contain;display:none'; });
+  screen.append(music, picture, close);
+  screen.onclick = () => command({ cmd: 'stop' });
+  document.body.append(screen);
+  const player = { token: null, conn: null, retryAt: 0, media: null, paused: false, waiting: false, tries: 0, live: false,
+    queue: [], now: null, seen: -1, still: 0, volume: 0.5, muted: false, sent: '', beat: 0 };
+  const savedVolume = parseFloat(kept.getItem(VOLUME_KEY));
+  if (savedVolume >= 0 && savedVolume <= 1) player.volume = savedVolume;
+  const isImage = () => player.media?.kind === 'image';
+  function showPicture() {
+    const kind = player.media?.kind;
+    screen.style.display = kind === 'video' || kind === 'image' ? 'block' : 'none';
+    music.style.display = kind === 'video' ? 'block' : 'none';
+    picture.style.display = kind === 'image' ? 'block' : 'none';
+  }
+  // Cameras use WebRTC if possible, because it has the least delay. If that fails, the normal video stream
+  // is tried and then separate images.
+  const rtc = { pc: null, unsub: null };
+  function clearMusic() {
+    rtc.pc?.close();
+    rtc.unsub?.then((stop) => stop()).catch(() => { /* connection already gone */ });
+    rtc.pc = rtc.unsub = null;
+    music.pause(); music.srcObject = null; music.removeAttribute('src');
+  }
+  async function startRtc(media) {
+    const conn = player.conn, entity_id = media.camera;
+    const config = await conn.sendMessagePromise({ type: 'camera/webrtc/get_client_config', entity_id });
+    if (player.media !== media || media.stage !== 'rtc') return;
+    const pc = rtc.pc = new RTCPeerConnection(config.configuration);
+    const mine = () => rtc.pc === pc;
+    const stream = new MediaStream(), early = [];
+    let session = null, answered = Promise.resolve();
+    if (config.dataChannel) pc.createDataChannel(config.dataChannel);
+    ['audio', 'video'].forEach((kind) => pc.addTransceiver(kind, { direction: 'recvonly' }));
+    pc.ontrack = (e) => { if (mine()) { stream.addTrack(e.track); music.srcObject = stream; updatePlayer(); } };
+    pc.onconnectionstatechange = () => { if (mine() && pc.connectionState === 'failed') nextSource(media); };
+    const send = (candidate) => conn.sendMessagePromise({ type: 'camera/webrtc/candidate', entity_id, session_id: session, candidate }).catch(() => { /* not essential */ });
+    pc.onicecandidate = (e) => {
+      if (!e.candidate?.candidate) return;
+      if (session) send(e.candidate.toJSON()); else early.push(e.candidate.toJSON());
+    };
+    const offer = await pc.createOffer();
+    await pc.setLocalDescription(offer);
+    if (!mine()) return;
+    rtc.unsub = conn.subscribeMessage((m) => {
+      if (!mine()) return;
+      if (m.type === 'session') { session = m.session_id; early.splice(0).forEach(send); }
+      if (m.type === 'answer') answered = pc.setRemoteDescription({ type: 'answer', sdp: m.answer }).catch(() => { if (mine()) nextSource(media); });
+      if (m.type === 'candidate') answered.then(() => pc.addIceCandidate(m.candidate)).catch(() => { /* not essential */ });
+      if (m.type === 'error') nextSource(media);
+    }, { type: 'camera/webrtc/offer', entity_id, offer: offer.sdp });
+    await rtc.unsub;
+  }
+  function nextSource(media) {
+    if (player.media !== media) return;
+    media.still = 0;
+    if (media.stage === 'rtc') media.stage = 'url';
+    else if (media.fallback) Object.assign(media, { url: media.fallback, kind: 'image', fallback: null });
+    else { stopMusic('cannot load the picture'); return; }
+    load(media);
+    updatePlayer();
+  }
+  function load(media) {
+    clearMusic();
+    if (isImage()) picture.src = media.url;
+    else {
+      picture.removeAttribute('src');
+      if (media.stage === 'rtc') startRtc(media).catch(() => { if (media.stage === 'rtc') nextSource(media); });
+      else music.src = media.url;
+    }
+    showPicture();
+  }
+  const clamp = (v) => Math.min(1, Math.max(0, v));
+
+  function run(el, want) {
+    if (!want) { if (!el.paused) el.pause(); return; }
+    if (!el.paused || el.ended || (el === music && !music.srcObject && !music.hasAttribute('src'))) return;
+    // Other failures also arrive as an 'error' event and are handled there.
+    el.play().catch((e) => { if (e.name === 'NotAllowedError') (el === voice ? voiceDone : stopMusic)(e.message); });
+  }
+  function pictureOn() { return screen.style.display === 'block'; }
+  function updatePlayer() {
+    const hold = inCall || Date.now() < armedUntil;
+    if (!player.now && !hold && player.queue.length) {
+      player.now = player.queue.shift();
+      player.seen = -1; player.still = 0;
+      voice.src = player.now.url;
+    }
+    if (player.now) voice.volume = clamp((player.now.volume ?? setting('announcement_volume') ?? ANNOUNCE_VOLUME) / 100);
+    voice.muted = music.muted = player.muted;
+    music.volume = player.volume * (player.now ? DUCK : 1);
+    run(voice, !!player.now && !hold);
+    run(music, !!player.media && !isImage() && !player.paused && !player.waiting && !hold);
+    report();
+  }
+  function voiceDone(error) {
+    player.now = null;
+    if (error) report(error);
+    updatePlayer();
+  }
+  function stopMusic(error) {
+    player.media = null; player.waiting = false;
+    clearMusic(); picture.removeAttribute('src'); showPicture();
+    if (error) report(error);
+    updatePlayer();
+  }
+  voice.onended = () => voiceDone();
+  voice.onerror = () => { if (player.now) voiceDone(voice.error?.message || 'cannot load the announcement'); };
+  music.onended = () => stopMusic();
+  music.onerror = () => {
+    const media = player.media;
+    if (!media || !music.hasAttribute('src')) return;
+    if (media.camera) { nextSource(media); return; }
+    // Only a station that was already playing is retried.
+    if (!player.live || player.tries >= RETRIES) { stopMusic(music.error?.message || 'cannot play this'); return; }
+    player.tries += 1; player.waiting = true;
+    setTimeout(() => { if (player.media !== media) return; player.waiting = false; load(media); updatePlayer(); }, 3000);
+    report();
+  };
+  picture.onload = () => report(null, true);
+  picture.onerror = () => { if (isImage() && picture.hasAttribute('src')) stopMusic('cannot load the picture'); };
+  ['playing', 'seeked', 'durationchange', 'waiting'].forEach((name) => music.addEventListener(name, () => {
+    if (music.duration === Infinity) player.live = true;
+    report(null, true);
+  }));
+
+  function command(m) {
+    switch (m.cmd) {
+      case 'play':
+        Object.assign(player, { media: { url: m.url, kind: m.kind, fallback: m.fallback, still: 0 }, paused: false, waiting: false, tries: 0, live: false });
+        player.media.camera = m.fallback?.match(/camera_proxy_stream\/(camera\.\w+)/)?.[1];
+        player.media.stage = player.media.camera && window.RTCPeerConnection ? 'rtc' : 'url';
+        load(player.media);
+        break;
+      case 'announce': player.queue.push({ url: m.url, volume: m.volume }); break;
+      case 'pause': player.paused = true; break;
+      case 'resume': player.paused = false; break;
+      case 'stop': player.queue = []; player.now = null; voice.pause(); stopMusic(); return;
+      case 'seek': if (player.media && Number.isFinite(music.duration)) music.currentTime = m.position; break;
+      case 'volume': player.volume = clamp(m.volume); kept.setItem(VOLUME_KEY, player.volume); break;
+      case 'mute': player.muted = m.muted; break;
+      case 'hello': player.sent = ''; break;
+    }
+    updatePlayer();
+  }
+  function report(error, force) {
+    const { conn, token } = player;
+    if (!conn) return;
+    const state = !player.media ? 'idle' : player.paused ? 'paused' : player.waiting || (isImage() ? !picture.naturalWidth : music.readyState < 3) ? 'buffering' : 'playing';
+    const now = { state, announcing: !!player.now, volume: player.volume, muted: player.muted };
+    const key = JSON.stringify(now);
+    if (!error && !force && key === player.sent && Date.now() - player.beat < 30000) return;
+    player.sent = key; player.beat = Date.now();
+    if (player.media && !isImage()) {
+      now.position = music.currentTime;
+      if (Number.isFinite(music.duration)) now.duration = music.duration;
+    }
+    if (error) now.error = String(error);
+    // If this fails, Home Assistant no longer knows the panel, for example after a restart.
+    Promise.resolve().then(() => conn.sendMessagePromise({ type: 'crestron_assist/player/state', ...now })).catch(() => {
+      if (player.token === token) { player.conn = null; player.retryAt = Date.now() + 5000; }
+    });
+  }
+  function connectPlayer() {
+    // Only the panel itself, not someone who opens this page in a normal browser.
+    if (!window.JSInterface && !params.has('testplayer')) return;
+    const h = hass(), conn = h?.connected ? h.connection : null;
+    if (!conn || conn === player.conn || Date.now() < player.retryAt) return;
+    const token = player.token = {};
+    player.conn = conn; player.sent = '';
+    conn.subscribeMessage((m) => { if (player.token === token) command(m); }, { type: 'crestron_assist/player/subscribe' }).catch(() => {
+      if (player.token === token) { player.conn = null; player.retryAt = Date.now() + 30000; }
+    });
+  }
+  setInterval(() => {
+    connectPlayer();
+    // An announcement that hangs must not block the rest.
+    if (player.now && !voice.paused) {
+      player.still = voice.currentTime === player.seen ? player.still + 1 : 0;
+      player.seen = voice.currentTime;
+      if (player.still >= STALL) { voice.pause(); voiceDone('the announcement got stuck'); return; }
+    }
+    // A camera without a picture does not always report an error.
+    const { media } = player;
+    if (media?.camera && !isImage() && music.readyState < 2 && !inCall && ++media.still >= 8) { nextSource(media); return; }
+    updatePlayer();
+  }, 1000);
 
   const touched = () => wakeScreen();
   window.addEventListener('pointerdown', touched, true);

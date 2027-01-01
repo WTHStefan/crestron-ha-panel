@@ -2,9 +2,9 @@
   "domain": "crestron_assist",
   "name": "Crestron Assist",
   "codeowners": [],
-  "dependencies": ["assist_pipeline", "stream", "tts"],
+  "dependencies": ["assist_pipeline", "http", "media_source", "stream", "tts", "websocket_api"],
   "documentation": "https://github.com/WTHStefan/crestron-ha-panel",
   "iot_class": "local_push",
   "requirements": [],
-  "version": "0.1.0"
+  "version": "0.2.0"
 }

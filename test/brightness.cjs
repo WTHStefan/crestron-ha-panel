@@ -1,5 +1,5 @@
 const t=require('fs').readFileSync(process.argv[2],'utf8');
-const src=t.slice(t.indexOf("  // ---- Brightness ----"),t.indexOf("  const want = {}, sent = {};"));
+const src=t.slice(t.indexOf("  // ---- Brightness ----"),t.indexOf("  // ---- Media player ----"))+t.slice(t.indexOf("  const touched = "),t.indexOf("  const want = {}, sent = {};"));
 const db={}, api={getItem:k=>db[k]??null,setItem:(k,v)=>db[k]=String(v),removeItem:k=>delete db[k]};
 function panel(start,cfg){
   let now=1e6,q=[],id=0,lcd=start,log=[],touch; const D={now:()=>now};
@@ -7,7 +7,7 @@ function panel(start,cfg){
   const w={CrComLib:{publishEvent:(_,n,v)=>{lcd=v/655.35;log.push([now,lcd]);st(()=>x.brightness(v),15)}},addEventListener:(_,f)=>touch=f};
   const th=[],hs={selectedTheme:{theme:'default'}},el={_updateHass:o=>Object.assign(hs,o),_applyTheme:d=>th.push(d)},fr={addEventListener(){},contentDocument:{querySelector:()=>el}};
   const hass=()=>({themes:{},selectedTheme:hs.selectedTheme,states:Object.fromEntries(Object.entries(cfg).map(([k,v])=>['input_number.test_'+k,{state:String(v)}]))});
-  const x=new Function('Date','setTimeout','clearTimeout','setInterval','window','frame','hass','needsStorage','api','nativeStorage','var inCall=false,CONFIG={prefix:"test"};'+src+';return {dimmer,brightness,wakeScreen,call:v=>{inCall=v}}')(D,st,ct,si,w,fr,hass,true,api,()=>null);
+  const x=new Function('Date','setTimeout','clearTimeout','setInterval','window','frame','hass','needsStorage','api','nativeStorage','var inCall=false,CONFIG={prefix:"test"},pictureOn=()=>false;'+src+';return {dimmer,brightness,wakeScreen,call:v=>{inCall=v}}')(D,st,ct,si,w,fr,hass,true,api,()=>null);
   const tick=ms=>{const end=now+ms;for(;;){q.sort((a,b)=>a[0]-b[0]||a[1]-b[1]);if(!q[0]||q[0][0]>end)break;const[a,,f]=q.shift();now=a;f()}now=end};
   x.brightness(start*655.35);
   return {x,th,hs,tick,log,lcd:()=>Math.round(lcd),touch:()=>touch(),near:v=>{x.dimmer.near=v;if(v)x.wakeScreen();else x.dimmer.since=now},light:v=>x.dimmer.light=v,ext:v=>{lcd=v;x.brightness(v*655.35)}};

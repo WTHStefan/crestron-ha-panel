@@ -7,6 +7,7 @@ Shows a Home Assistant dashboard full screen on a Crestron touch panel, and conn
 - **Proximity and light sensor** as helpers in Home Assistant.
 - **Dimming.** In the dark the screen dims in small steps and returns to normal brightness when someone comes near or touches it.
 - **Dark mode** follows the light in the room, on the panel only.
+- **Media player** (optional). The panel becomes a `media_player` for music, radio, video, cameras and spoken announcements.
 - **Assist** (optional). Press Microphone and talk to your Assist pipeline through the panel's microphone and speaker. This runs over SIP on your own network, not through Crestron's voice service.
 
 This is a hobby project, not affiliated with Crestron or Home Assistant.
@@ -25,7 +26,8 @@ Other panels and plain HTTP have not been tested.
 
 1. A small app (`app/`) runs on the panel. It waits until Home Assistant is reachable and then opens `/local/crestron/panel.html` there.
 2. That page (`www/crestron/`) loads your dashboard in an iframe, reads the panel's signals and passes them to Home Assistant using the login of the dashboard. MQTT or a separate token is not needed.
-3. For Assist, a custom integration (`custom_components/crestron_assist/`) calls the panel over SIP after you press Microphone. The panel answers, and the normal Assist pipeline runs on that call.
+3. A custom integration (`custom_components/crestron_assist/`) adds Assist and the media player. For Assist it calls the panel over SIP after you press Microphone. The panel answers, and the normal Assist pipeline runs on that call.
+4. The media player plays in the page from step 2, which receives its commands over the dashboard's connection.
 
 ## Installation
 
@@ -65,17 +67,18 @@ homeassistant:
 
 If `config/www` did not exist before, Home Assistant only serves it after a restart.
 
-**With Assist:** uncomment the last lines of `crestron_panel.yaml` and fill in the IP address of the panel.
+**With Assist and the media player:** uncomment the last lines of `crestron_panel.yaml` and fill in the IP address of the panel.
 
-**Without Assist:** set `assist: false` in `www/crestron/config.js`.
+**Without them:** set `assist: false` in `www/crestron/config.js`.
 
-Check the configuration and restart Home Assistant. Then set the three sliders once, because they start at their lowest value:
+Check the configuration and restart Home Assistant. Then set the sliders once, because they start at their lowest value:
 
 | Helper | Meaning | Good start |
 |---|---|---|
 | `input_number.crestron_panel_dim_level` | Brightness when dimmed; 100 turns dimming off | 10 |
 | `input_number.crestron_panel_dark_threshold` | At or below this light level it counts as dark | 3 |
 | `input_number.crestron_panel_dim_delay` | Seconds without proximity before dimming | 30 |
+| `input_number.crestron_panel_announcement_volume` | Volume of announcements, in percent | 50 |
 
 ### 3. Install the app on the panel
 
@@ -105,6 +108,55 @@ actions:
       area_id: living_room
 ```
 
+## Using the media player
+
+The integration adds `media_player.crestron_speaker`. Pick it as the player in Home Assistant's Media panel, or use it in automations. Video and cameras cover the dashboard; a tap on the screen closes them.
+
+- **Announcements** make music quieter and then let it continue. Several announcements wait for each other.
+- **During an Assist conversation** everything pauses.
+- **Cameras** use WebRTC when the camera supports it. If there is no picture within about 8 seconds, the panel tries the normal video stream and then separate images.
+
+An announcement, with your own text-to-speech entity:
+
+```yaml
+action: tts.speak
+target:
+  entity_id: tts.home_assistant_cloud
+data:
+  media_player_entity_id: media_player.crestron_speaker
+  message: The washing machine is done
+```
+
+Show the front door for two minutes when someone rings:
+
+```yaml
+triggers:
+  - trigger: state
+    entity_id: binary_sensor.front_door_doorbell
+    to: "on"
+actions:
+  - action: media_player.play_media
+    target:
+      entity_id: media_player.crestron_speaker
+    data:
+      media_content_id: media-source://camera/camera.front_door
+      media_content_type: video
+      extra:
+        metadata:
+          title: Front door
+  - delay:
+      minutes: 2
+  # Only close it if the front door is still on the screen.
+  - condition: state
+    entity_id: media_player.crestron_speaker
+    attribute: media_title
+    state: Front door
+  - action: media_player.media_stop
+    target:
+      entity_id: media_player.crestron_speaker
+mode: restart
+```
+
 ## Options
 
 `www/crestron/config.js`:
@@ -127,11 +179,14 @@ actions:
 | `volume` | 2.0 | Microphone amplification |
 | `auto_gain` | 15 | Automatic gain, 0 to 31 |
 | `noise_suppression` | 2 | Noise suppression, 0 to 4 |
+| `player` | Crestron speaker | Name of the media player; `false` leaves it out |
 
 ## Security
 
 - Files in `config/www` can be read by anyone who can reach your Home Assistant, without logging in. Don't put passwords or tokens in them.
 - The panel answers calls automatically only during the 10 seconds after a press on Microphone. It does not check who is calling, so another device on your network could be answered in that window.
+- `http` radio streams are passed on by Home Assistant under a random, secret address, because a secure page cannot load them directly. Whoever has that address can listen without logging in.
+- Any user who can log in to Home Assistant can register as the panel and receive its media commands.
 - Anyone standing at the panel can use Assist. Check which entities you [expose](https://www.home-assistant.io/voice_control/voice_remote_expose_devices/), especially locks and alarms.
 
 ## Troubleshooting
@@ -142,9 +197,10 @@ actions:
 | Changes in `www/crestron` have no effect | Restart the panel. The app then opens the page with a new version number and skips the cache. |
 | Buttons do nothing | Do the helpers exist, and do their names start with `prefix`? |
 | Screen dims while the lights are on | Lower the dark threshold. |
+| Media player is unavailable | The dashboard must be open and logged in on the panel. After a restart of Home Assistant, wait a minute or restart the panel. |
 | Assist does not connect | Is `host` correct, and can Home Assistant reach the panel on UDP port 5060? See the Home Assistant log for `crestron_assist`. |
 
-Known limitations: the panel ignores standard SIP auto-answer headers, so its ringtone is hidden by muting the audio until the call is answered. Dark mode uses internal functions of the Home Assistant frontend and may stop working after an update.
+Known limitations: starting a camera stops the music, which does not resume afterwards. The panel ignores standard SIP auto-answer headers, so its ringtone is hidden by muting the audio until the call is answered. Dark mode uses internal functions of the Home Assistant frontend and may stop working after an update.
 
 ## Development
 

@@ -21,6 +21,7 @@ from homeassistant.components.assist_pipeline import (
     async_pipeline_from_audio_stream,
 )
 from homeassistant.core import Context, Event, HomeAssistant, callback
+from homeassistant.helpers.discovery import async_load_platform
 from homeassistant.helpers.event import async_track_state_change_event
 
 from .sip import G722, RATE, CallFailed, SipCall
@@ -82,6 +83,12 @@ async def async_setup(hass: HomeAssistant, config: dict) -> bool:
         hass.async_create_background_task(run(), DOMAIN)
 
     async_track_state_change_event(hass, conf["trigger"], pressed)
+    # 'player' sets the name; 'player: false' leaves the media player out.
+    name = conf.get("player", "Crestron speaker")
+    if name:
+        hass.async_create_task(
+            async_load_platform(hass, "media_player", DOMAIN, {"name": str(name), "host": conf["host"]}, config)
+        )
     return True
 
 

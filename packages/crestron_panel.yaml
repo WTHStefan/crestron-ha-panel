@@ -38,6 +38,12 @@ input_number:
     max: 600
     step: 5
     unit_of_measurement: s
+  crestron_panel_announcement_volume:
+    name: Crestron panel announcement volume
+    min: 0
+    max: 100
+    step: 5
+    unit_of_measurement: "%"
 
 # Only if you installed custom_components/crestron_assist:
 # crestron_assist:
