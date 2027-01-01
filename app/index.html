@@ -1,0 +1,25 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Home Assistant</title>
+<style>body { margin: 0; height: 100vh; display: grid; place-items: center; background: #111; color: #9aa8b5; font: 20px system-ui, sans-serif; }</style>
+</head>
+<body>
+<div id="status">Connecting to Home Assistant…</div>
+<script src="./config.js"></script>
+<script src="./cr-com-lib.js"></script>
+<script>
+  (async () => {
+    const { server, dashboard } = window.PANEL;
+    for (;;) {
+      try { await fetch(server + '/manifest.json', { mode: 'no-cors', cache: 'no-store' }); break; }
+      catch (e) { document.getElementById('status').textContent = 'Home Assistant is unreachable, retrying…'; }
+      await new Promise((done) => setTimeout(done, 5000));
+    }
+    location.replace(`${server}/local/crestron/panel.html?v=${Date.now()}&path=${encodeURIComponent(dashboard)}`);
+  })();
+</script>
+</body>
+</html>

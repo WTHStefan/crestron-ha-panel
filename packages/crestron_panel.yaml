@@ -1,0 +1,45 @@
+# Helpers for the panel. The names must start with the prefix from www/crestron/config.js.
+input_button:
+  crestron_panel_power:
+    name: Crestron panel power
+  crestron_panel_home:
+    name: Crestron panel home
+  crestron_panel_lights:
+    name: Crestron panel lights
+  crestron_panel_up:
+    name: Crestron panel up
+  crestron_panel_down:
+    name: Crestron panel down
+  crestron_panel_microphone:
+    name: Crestron panel microphone
+
+input_boolean:
+  crestron_panel_proximity:
+    name: Crestron panel proximity
+
+input_number:
+  crestron_panel_light_level:
+    name: Crestron panel light level
+    min: 0
+    max: 65535
+    mode: box
+  crestron_panel_dim_level:
+    name: Crestron panel dim level
+    min: 1
+    max: 100
+    unit_of_measurement: "%"
+  crestron_panel_dark_threshold:
+    name: Crestron panel dark threshold
+    min: 0
+    max: 100
+  crestron_panel_dim_delay:
+    name: Crestron panel dim delay
+    min: 5
+    max: 600
+    step: 5
+    unit_of_measurement: s
+
+# Only if you installed custom_components/crestron_assist:
+# crestron_assist:
+#   host: 192.168.1.50 # IP address of the panel
+#   trigger: input_button.crestron_panel_microphone

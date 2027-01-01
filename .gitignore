@@ -1,0 +1,9 @@
+node_modules/
+dist/
+archive/
+__pycache__/
+.DS_Store
+# Your own server address
+app/config.js
+# Crestron's library, copied by build.sh
+cr-com-lib.js

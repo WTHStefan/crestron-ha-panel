@@ -1,0 +1,27 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Crestron panel</title>
+<style>
+  html, body { margin: 0; height: 100%; background: #111; color: #9aa8b5; font: 18px system-ui, sans-serif; overflow: hidden; }
+  #status { position: absolute; inset: 0; display: grid; place-items: center; text-align: center; padding: 20px; }
+  iframe { position: absolute; inset: 0; width: 100%; height: 100%; border: 0; }
+</style>
+</head>
+<body>
+<div id="status">Loading dashboard…</div>
+<script src="./cr-com-lib.js?v=2.21.0"></script>
+<script>
+  // Same version as this page, so an update does not come from the cache.
+  const version = new URLSearchParams(location.search).get('v') || '';
+  for (const file of ['config.js', 'panel.js']) {
+    const s = document.createElement('script');
+    s.async = false; // keep the order
+    s.src = `./${file}?v=${version}`;
+    document.body.append(s);
+  }
+</script>
+</body>
+</html>

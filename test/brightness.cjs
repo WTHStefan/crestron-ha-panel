@@ -1,0 +1,31 @@
+const t=require('fs').readFileSync(process.argv[2],'utf8');
+const src=t.slice(t.indexOf("  // ---- Brightness ----"),t.indexOf("  const want = {}, sent = {};"));
+const db={}, api={getItem:k=>db[k]??null,setItem:(k,v)=>db[k]=String(v),removeItem:k=>delete db[k]};
+function panel(start,cfg){
+  let now=1e6,q=[],id=0,lcd=start,log=[],touch; const D={now:()=>now};
+  const st=(f,ms)=>{q.push([now+ms,++id,f]);return id}, ct=i=>{q=q.filter(x=>x[1]!==i)}, si=(f,ms)=>{const r=()=>{f();st(r,ms)};st(r,ms)};
+  const w={CrComLib:{publishEvent:(_,n,v)=>{lcd=v/655.35;log.push([now,lcd]);st(()=>x.brightness(v),15)}},addEventListener:(_,f)=>touch=f};
+  const th=[],hs={selectedTheme:{theme:'default'}},el={_updateHass:o=>Object.assign(hs,o),_applyTheme:d=>th.push(d)},fr={addEventListener(){},contentDocument:{querySelector:()=>el}};
+  const hass=()=>({themes:{},selectedTheme:hs.selectedTheme,states:Object.fromEntries(Object.entries(cfg).map(([k,v])=>['input_number.test_'+k,{state:String(v)}]))});
+  const x=new Function('Date','setTimeout','clearTimeout','setInterval','window','frame','hass','needsStorage','api','nativeStorage','var inCall=false,CONFIG={prefix:"test"};'+src+';return {dimmer,brightness,wakeScreen,call:v=>{inCall=v}}')(D,st,ct,si,w,fr,hass,true,api,()=>null);
+  const tick=ms=>{const end=now+ms;for(;;){q.sort((a,b)=>a[0]-b[0]||a[1]-b[1]);if(!q[0]||q[0][0]>end)break;const[a,,f]=q.shift();now=a;f()}now=end};
+  x.brightness(start*655.35);
+  return {x,th,hs,tick,log,lcd:()=>Math.round(lcd),touch:()=>touch(),near:v=>{x.dimmer.near=v;if(v)x.wakeScreen();else x.dimmer.since=now},light:v=>x.dimmer.light=v,ext:v=>{lcd=v;x.brightness(v*655.35)}};
+}
+let bad=0; const eq=(n,a,b)=>{if(a!==b)bad++;console.log(a===b?'ok  ':'FAIL',n,a===b?'':`got ${a}, wanted ${b}`)};
+const cfg={dim_level:10,dark_threshold:3,dim_delay:30};
+let p=panel(88,cfg); p.light(1); p.tick(28000); eq('waits first',p.lcd(),88); p.tick(5000); eq('dims gradually',p.lcd()<88&&p.lcd()>50,true); p.tick(20000); eq('final level',p.lcd(),10);
+eq('steps of at most 1%',Math.max(...p.log.map((r,i)=>i?Math.abs(r[1]-p.log[i-1][1]):0))<1.01,true);
+p.near(true); p.tick(1000); eq('proximity: restores',p.lcd(),88); p.tick(60000); eq('stays on with proximity',p.lcd(),88); p.near(false); p.tick(29000); eq('waits again',p.lcd(),88); p.tick(25000); eq('dims again',p.lcd(),10);
+p.light(5); p.tick(3000); eq('near threshold: no flicker',p.lcd(),10); p.light(20); p.tick(3000); eq('light on: restores',p.lcd(),88); p.tick(90000); eq('light: does not dim',p.lcd(),88);
+p.light(1); p.tick(33000); p.near(true); p.tick(1000); eq('proximity halfway',p.lcd(),88); p.near(false); p.tick(50000); p.touch(); p.tick(1000); eq('touch: restores',p.lcd(),88);
+p.tick(50000); p.x.call(true); p.tick(2500); eq('Assist: restores',p.lcd(),88); p.x.call(false);
+p.ext(60); p.tick(50000); eq('dims after manual change',p.lcd(),10); p.near(true); p.tick(1000); eq('manual value remembered',p.lcd(),60); p.near(false);
+p.tick(50000); cfg.dim_level=25; p.tick(5000); eq('slider works at once',p.lcd(),25);
+p=panel(25,cfg); p.light(1); p.tick(3000); p.near(true); p.tick(1000); eq('reload while dimmed',p.lcd(),60); eq('storage empty',Object.keys(db).length,0);
+cfg.dim_level=100; p.near(false); p.tick(90000); eq('level 100 = off',p.lcd(),60);
+cfg.dim_level=10; p=panel(88,cfg); p.light(1); p.tick(10000); eq('theme waits',p.th.join(),''); p.tick(15000); eq('dark',p.th.join(),'true');
+p.light(5); p.tick(60000); eq('near threshold: stays dark',p.th.join(),'true'); p.near(true); p.tick(30000); eq('proximity: stays dark',p.th.join(),'true');
+p.light(40); p.tick(10000); p.light(1); p.tick(60000); eq('brief light: stays dark',p.th.join(),'true'); p.light(40); p.tick(25000); eq('light',p.th.join(),'true,false');
+p.light(0); p.tick(10000); p.light(40); p.tick(60000); eq('hand over sensor: stays light',p.th.join(),'true,false'); p.hs.selectedTheme={theme:'default'}; p.tick(2000); eq('profile changed: panel restores',p.hs.selectedTheme.dark,false);
+console.log(bad?bad+' FAIL':'all passed'); process.exit(bad?1:0);

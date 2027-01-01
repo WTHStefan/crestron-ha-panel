@@ -1,0 +1,18 @@
+<!doctype html>
+<meta charset="utf-8">
+<script>
+  // Runs inside the iframe: document.open() takes over the URL of the document that calls it.
+  parent.tswPanel.load(window, async (url) => {
+    let html;
+    for (;;) {
+      try {
+        const r = await fetch(url, { credentials: 'same-origin', cache: 'no-cache' });
+        if (r.ok) { html = await r.text(); break; }
+        parent.tswPanel.status(`Home Assistant answers with error ${r.status}, retrying…`);
+      } catch (e) { parent.tswPanel.status('Home Assistant is unreachable, retrying…'); }
+      await new Promise((done) => setTimeout(done, 5000));
+    }
+    history.replaceState(null, '', url);
+    document.open(); document.write(html); document.close();
+  });
+</script>

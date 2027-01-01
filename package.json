@@ -1,0 +1,14 @@
+{
+  "name": "crestron-ha-panel",
+  "private": true,
+  "version": "0.1.0",
+  "license": "MIT",
+  "scripts": {
+    "build": "./build.sh",
+    "test": "node test/brightness.cjs www/crestron/panel.js && node test/assist.cjs www/crestron/panel.js"
+  },
+  "devDependencies": {
+    "@crestron/ch5-crcomlib": "2.21.0",
+    "@crestron/ch5-utilities-cli": "^2.19.0"
+  }
+}
